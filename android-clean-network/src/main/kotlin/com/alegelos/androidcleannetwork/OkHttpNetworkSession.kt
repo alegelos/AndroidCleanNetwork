@@ -10,7 +10,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.CancellationException
 
 /**
  * Production [NetworkSessionProtocol] backed by OkHttp.
@@ -58,10 +57,6 @@ class OkHttpNetworkSession(
                 throw ApiErrors.TimeOut
             }
             throw ApiErrors.NetworkFailure(exception)
-        } catch (exception: CancellationException) {
-            throw exception
-        } catch (exception: ApiErrors) {
-            throw exception
         } catch (exception: IOException) {
             throw ApiErrors.NetworkFailure(exception)
         }

@@ -274,6 +274,29 @@ class OkHttpNetworkSessionTest {
     }
 
     @Test
+    fun dataWithUnauthorizedRefreshRetry_refreshesWhenInitialTokenLookupIsUnauthorized() = runTest {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse(code = 200, body = "success"))
+            server.start()
+            val gateway = RecordingGateway(cachedTokenFailure = ApiErrors.Unauthorized)
+            val endpointTokens = mutableListOf<String>()
+
+            val actual = OkHttpNetworkSession(OkHttpClient()).dataWithUnauthorizedRefreshRetry(gateway) { token ->
+                endpointTokens += token
+                TestSetup(URL(server.url("/").toString()), headers = mapOf("Authorization" to "Bearer $token"))
+            }
+
+            assertEquals(listOf(AccessTokenPolicy.Default, AccessTokenPolicy.ForceRefresh), gateway.policies)
+            assertEquals(listOf("fresh"), endpointTokens)
+            assertEquals(1, server.requestCount)
+            val request = assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("Bearer fresh", request.headers["Authorization"])
+            assertEquals(200, actual.statusCode)
+            assertEquals("success", actual.data.decodeToString())
+        }
+    }
+
+    @Test
     fun dataWithUnauthorizedRefreshRetry_propagatesASecondUnauthorizedResponse() = runTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse(code = 401))
@@ -451,13 +474,20 @@ class OkHttpNetworkSessionTest {
         override fun source() = trackedSource
     }
 
-    private class RecordingGateway(private val refreshFailure: Throwable? = null) : ApisGatewayProtocol {
+    private class RecordingGateway(
+        private val refreshFailure: Throwable? = null,
+        private val cachedTokenFailure: Throwable? = null,
+    ) : ApisGatewayProtocol {
         val policies = mutableListOf<AccessTokenPolicy>()
 
         override suspend fun apisAccessToken(policy: AccessTokenPolicy): String {
             policies += policy
-            if (policy == AccessTokenPolicy.ForceRefresh) refreshFailure?.let { throw it }
-            return if (policy == AccessTokenPolicy.ForceRefresh) "fresh" else "cached"
+            if (policy == AccessTokenPolicy.ForceRefresh) {
+                refreshFailure?.let { throw it }
+                return "fresh"
+            }
+            cachedTokenFailure?.let { throw it }
+            return "cached"
         }
     }
 
